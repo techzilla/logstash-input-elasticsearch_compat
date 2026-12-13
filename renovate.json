@@ -46,7 +46,8 @@
   "hostRules": [
     {
       "matchHost": "repo.maven.apache.org",
-      "concurrentRequestLimit": 1
+      "concurrentRequestLimit": 1,
+      "maxRequestsPerSecond": 1
     }
   ]
 }
