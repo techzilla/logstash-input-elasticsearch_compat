@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * *'
 
 permissions:
   contents: read
@@ -36,11 +39,17 @@ jobs:
         run: gem install rspec -v "~> 3.13" --no-document
 
       # Unit tests, shaded JAR, gem build, then real Logstash + exporter in Docker.
+      - name: Release tooling tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       - name: Maven verify (integration)
         run: mvn -B -ntp verify -Pintegration
 
       - name: Ruby specs
         run: ruby -S rspec spec/inputs
+
+      - name: Runtime dependency audit
+        run: mvn -B -ntp dependency-check:check -Paudit
 
       - name: Upload test reports
         if: failure()

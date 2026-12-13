@@ -4,12 +4,18 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
   test:
+    if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/ci.yml
 
   publish:
@@ -28,6 +34,8 @@ jobs:
 
       - name: Check version consistency
         run: |
+          test "$GITHUB_REF_TYPE" = tag
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           v="${GITHUB_REF_NAME#v}"
           file="$(tr -d '[:space:]' < VERSION)"
           pom="$(sed -n 's:^  <version>\(.*\)</version>:\1:p' pom.xml | head -1)"
@@ -53,14 +61,23 @@ jobs:
           gem build logstash-input-elasticsearch_compat.gemspec
           ls -l logstash-input-elasticsearch_compat-${VERSION}-java.gem
 
+      - name: Generate runtime SBOM
+        run: |
+          mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom \
+            -DincludeProvidedScope=false -DincludeTestScope=false -DincludeSystemScope=false -DoutputFormat=json
+          test -s target/bom.json
+          cp target/bom.json bom.json
+
       - name: Check whether this version is already on RubyGems
         id: published
         run: |
-          code="$(curl -s -o /dev/null -w '%{http_code}' \
+          code="$(curl --retry 3 -sS -o /dev/null -w '%{http_code}' \
             "https://rubygems.org/api/v2/rubygems/logstash-input-elasticsearch_compat/versions/${VERSION}.json?platform=java")"
           if [ "$code" = 200 ]; then
             echo "::notice::${VERSION} already published (e.g. by hand); skipping gem push"
             echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif [ "$code" != 404 ]; then
+            echo "::error::Unexpected RubyGems response $code"; exit 1
           fi
 
       - uses: rubygems/configure-rubygems-credentials@v1
@@ -70,10 +87,23 @@ jobs:
         if: steps.published.outputs.exists != 'true'
         run: gem push logstash-input-elasticsearch_compat-${VERSION}-java.gem
 
+      - name: Retrieve and verify published gem
+        run: |
+          gem="logstash-input-elasticsearch_compat-${VERSION}-java.gem"
+          curl --fail --retry 5 --retry-all-errors --silent --show-error \
+            "https://rubygems.org/downloads/$gem" -o "$RUNNER_TEMP/published.gem"
+          python3 scripts/compare_artifacts.py "$RUNNER_TEMP/published.gem" "$gem"
+          cp "$RUNNER_TEMP/published.gem" "$gem"
+          sha256sum "$gem" bom.json > SHA256SUMS
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           awk -v h="## ${VERSION}" '$0==h{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" logstash-input-elasticsearch_compat-${VERSION}-java.gem \
-            --title "$GITHUB_REF_NAME" --notes-file notes.md
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "logstash-input-elasticsearch_compat-${VERSION}-java.gem" bom.json SHA256SUMS --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "logstash-input-elasticsearch_compat-${VERSION}-java.gem" bom.json SHA256SUMS \
+              --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+          fi

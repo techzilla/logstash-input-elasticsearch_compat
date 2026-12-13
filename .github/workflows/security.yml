@@ -1,0 +1,36 @@
+name: Published dependency audit
+on:
+  schedule:
+    - cron: '43 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Locate latest published Java gem
+        id: published
+        run: |
+          version="$(python3 -c 'import sys; sys.path.insert(0,"scripts"); from prepare_release import published; print(published() or "")')"
+          if [ -z "$version" ]; then
+            echo "::notice::No published gem to audit."
+            exit 0
+          fi
+          git checkout --detach "v$version"
+          test "$(cat VERSION)" = "$version"
+          echo version="$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        if: steps.published.outputs.version != ''
+        with:
+          distribution: temurin
+          java-version: "21.0.13"
+          cache: maven
+      - name: Audit runtime graph of the published release
+        if: steps.published.outputs.version != ''
+        run: mvn -B -ntp dependency-check:check -Paudit
