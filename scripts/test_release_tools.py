@@ -1,4 +1,8 @@
 import io
+import hashlib
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 import zipfile
 from compare_artifacts import jar_entries, OWN_POM
@@ -36,6 +40,28 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(classify(["fix: repair\n\nBREAKING CHANGE: old API removed"])[0], 3)
         self.assertEqual(bump("0.1.0", 1), "0.1.1")
         self.assertEqual(bump("0.1.0", 3), "1.0.0")
+
+    def test_bundle_integrity(self):
+        verifier = Path(__file__).with_name("verify_release_bundle.sh")
+        sha = "a" * 40
+        name = "logstash-input-elasticsearch_compat-0.1.1-java.gem"
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp)
+            (bundle / "source.sha").write_text(sha + "\n")
+            files = {name: b"test gem", "bom.json": b"{}"}
+            for filename, data in files.items():
+                (bundle / filename).write_bytes(data)
+            (bundle / "SHA256SUMS").write_text("".join(
+                f"{hashlib.sha256(data).hexdigest()}  {filename}\n"
+                for filename, data in files.items()))
+            def verify(commit=sha, version="0.1.1"):
+                return subprocess.run(["bash", str(verifier), tmp, commit, version],
+                                      capture_output=True).returncode
+            self.assertEqual(verify(), 0)
+            self.assertNotEqual(verify("b" * 40), 0)
+            self.assertNotEqual(verify(version="0.1.2"), 0)
+            (bundle / name).write_bytes(b"modified")
+            self.assertNotEqual(verify(), 0)
 
     def test_block_ambiguous(self):
         for commits in (["docs: update"], ["fix: repair", "unclassified"]):

@@ -82,8 +82,8 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: release-${ github.sha }-${ github.run_attempt }
-          path: ${ runner.temp }/release/
+          name: release-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/
           if-no-files-found: error
           retention-days: 90
 

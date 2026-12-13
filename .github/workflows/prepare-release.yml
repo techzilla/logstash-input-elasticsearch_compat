@@ -116,7 +116,7 @@ jobs:
             git commit -m "chore(release): v$VERSION"
             base="$(git rev-parse HEAD^)"
             sha="$(git rev-parse HEAD)"
-            branch="release-candidate/${ github.run_id }-${ github.run_attempt }"
+            branch="release-candidate/${{ github.run_id }}-${{ github.run_attempt }}"
             git push origin "HEAD:refs/heads/$branch"
             trap 'git push origin --delete "$branch" || true' EXIT
             gh workflow run ci.yml --ref "$branch"
