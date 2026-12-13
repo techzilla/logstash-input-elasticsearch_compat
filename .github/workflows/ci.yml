@@ -4,16 +4,26 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_call:
-  workflow_dispatch:
   schedule:
     - cron: '23 5 * * *'
+  workflow_dispatch:
+  # Called by release.yml to build and test the tagged commit, keeping its gem.
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build
+        type: string
+        required: true
+      bundle:
+        description: Upload the tested gem as the release-bundle artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -23,6 +33,16 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Check version consistency
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          pom="$(sed -n 's:^  <version>\([^<]*\)</version>.*:\1:p' pom.xml | head -1)"
+          manifest="$(jq -r '."."' .release-please-manifest.json)"
+          echo "VERSION=$version pom.xml=$pom manifest=$manifest"
+          [ "$version" = "$pom" ] && [ "$version" = "$manifest" ]
 
       # Versions match mise.toml (Logstash 9.5.6's bundled JDK and JRuby).
       - uses: actions/setup-java@v6
@@ -39,9 +59,6 @@ jobs:
         run: gem install rspec -v "~> 3.13" --no-document
 
       # Unit tests, shaded JAR, gem build, then real Logstash + exporter in Docker.
-      - name: Release tooling tests
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
-
       - name: Maven verify (integration)
         run: mvn -B -ntp verify -Pintegration
 
@@ -63,29 +80,28 @@ jobs:
           output-format: table
           cache-db: true
 
-      # Retain the exact gem built by Maven before the integration tests.
-      - name: Assemble validated release bundle
-        if: github.event_name != 'pull_request'
+      # The gem built by Maven before the integration tests, for publication.
+      - name: Assemble release bundle
+        if: inputs.bundle
         run: |
           set -euo pipefail
           version="$(tr -d '[:space:]' < VERSION)"
-          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          bundle="$RUNNER_TEMP/release"
-          mkdir -p "$bundle"
-          cp target/logstash-input-elasticsearch_compat.gem "$bundle/logstash-input-elasticsearch_compat-$version-java.gem"
-          cp target/bom.json "$bundle/bom.json"
-          git rev-parse HEAD > "$bundle/source.sha"
-          (cd "$bundle" && sha256sum "logstash-input-elasticsearch_compat-$version-java.gem" bom.json > SHA256SUMS)
-          bash scripts/verify_release_bundle.sh "$bundle" "$(git rev-parse HEAD)" "$version"
+          gem="logstash-input-elasticsearch_compat-$version-java.gem"
+          mkdir -p "$RUNNER_TEMP/release"
+          cp target/logstash-input-elasticsearch_compat.gem "$RUNNER_TEMP/release/$gem"
+          cp target/bom.json "$RUNNER_TEMP/release/bom.json"
+          git rev-parse HEAD > "$RUNNER_TEMP/release/source.sha"
+          (cd "$RUNNER_TEMP/release" && sha256sum "$gem" bom.json > SHA256SUMS)
 
-      - name: Retain validated release bundle
-        if: github.event_name != 'pull_request'
+      - name: Upload release bundle
+        if: inputs.bundle
         uses: actions/upload-artifact@v7
         with:
-          name: release-${{ github.sha }}-${{ github.run_attempt }}
+          name: release-bundle
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
-          retention-days: 90
+          overwrite: true
+          retention-days: 30
 
       - name: Upload test reports
         if: failure()

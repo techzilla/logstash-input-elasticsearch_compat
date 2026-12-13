@@ -14,43 +14,40 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Locate latest published Java gem
+      - name: Check out the latest published release
         id: published
         run: |
-          version="$(python3 -c 'import sys; sys.path.insert(0,"scripts"); from prepare_release import published; print(published() or "")')"
+          set -euo pipefail
+          version="$(curl --fail --retry 3 -sS https://rubygems.org/api/v1/versions/logstash-input-elasticsearch_compat.json |
+            jq -r '[.[] | select(.platform == "java" and (.prerelease | not)) | .number] | sort_by(split(".") | map(tonumber)) | last // empty')"
           if [ -z "$version" ]; then
             echo "::notice::No published gem to audit."
             exit 0
           fi
-          echo version="$version" >> "$GITHUB_OUTPUT"
-          if git show-ref --verify --quiet "refs/tags/v$version"; then
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
             git checkout --detach "v$version"
-            test "$(cat VERSION)" = "$version"
-            echo source=tag >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::No published source tag; scanning JARs from the actual published gem instead. Shading may limit detection."
-            echo source=binary >> "$GITHUB_OUTPUT"
-            mkdir -p "$RUNNER_TEMP/published"
-            curl --fail --retry 3 --silent --show-error \
-              "https://rubygems.org/downloads/logstash-input-elasticsearch_compat-$version-java.gem" \
-              -o "$RUNNER_TEMP/published.gem"
-            python3 scripts/extract_published_jars.py "$RUNNER_TEMP/published.gem" "$RUNNER_TEMP/published"
+            # 0.1.0 predates release-please and has no tag; its source is the
+            # bootstrap commit (rebuilt and verified against the published gem).
+            git checkout --detach "$(jq -r '."bootstrap-sha"' release-please-config.json)"
           fi
+          test "$(cat VERSION)" = "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v6
-        if: steps.published.outputs.source == 'tag'
+        if: steps.published.outputs.version != ''
         with:
           distribution: temurin
           java-version: "21.0.13"
           cache: maven
       - name: Generate published release runtime SBOM
-        if: steps.published.outputs.source == 'tag'
+        if: steps.published.outputs.version != ''
         run: |
           mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom \
             -DincludeProvidedScope=false -DincludeTestScope=false -DincludeSystemScope=false -DoutputFormat=json
           test -s target/bom.json
 
       - name: Audit runtime graph of the published release
-        if: steps.published.outputs.source == 'tag'
+        if: steps.published.outputs.version != ''
         uses: anchore/scan-action@v7
         with:
           sbom: target/bom.json
@@ -59,12 +56,3 @@ jobs:
           output-format: table
           cache-db: true
 
-      - name: Audit published binary when source tag is absent
-        if: steps.published.outputs.source == 'binary'
-        uses: anchore/scan-action@v7
-        with:
-          path: ${{ runner.temp }}/published
-          severity-cutoff: high
-          fail-build: true
-          output-format: table
-          cache-db: true

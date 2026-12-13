@@ -1,14 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    ":semanticCommitTypeAll(chore)"
   ],
   "baseBranchPatterns": [
     "main"
   ],
   "semanticCommits": "enabled",
-  "semanticCommitType": "deps",
-  "semanticCommitScope": "deps",
   "automerge": false,
   "platformAutomerge": true,
   "minimumReleaseAge": "3 days",
@@ -41,8 +40,10 @@
   ],
   "vulnerabilityAlerts": {
     "enabled": true,
+    "semanticCommitType": "fix",
     "minimumReleaseAge": "0 days"
   },
+  "osvVulnerabilityAlerts": true,
   "hostRules": [
     {
       "matchHost": "repo.maven.apache.org",
