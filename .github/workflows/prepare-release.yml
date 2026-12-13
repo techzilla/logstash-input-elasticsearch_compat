@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: prepare-release-main
@@ -46,12 +47,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/prepare_release.py baseline
-      - uses: actions/setup-java@v6
-        if: steps.baseline.outputs.action == 'compare'
-        with:
-          distribution: temurin
-          java-version: "21.0.13"
-          cache: maven
       - uses: ruby/setup-ruby@v1
         if: steps.baseline.outputs.action == 'compare'
         with:
@@ -61,15 +56,19 @@ jobs:
         id: decision
         env:
           PREVIOUS: ${{ steps.baseline.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN: ${{ github.event.workflow_run.id }}
+          CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           set -euo pipefail
           curl --fail --retry 3 --silent --show-error \
             "https://rubygems.org/downloads/logstash-input-elasticsearch_compat-${PREVIOUS}-java.gem" \
             -o "$RUNNER_TEMP/published.gem"
-          mvn -B -ntp clean package -DskipTests
-          gem build logstash-input-elasticsearch_compat.gemspec --output "$RUNNER_TEMP/candidate.gem"
+          sha="$(git rev-parse HEAD)"
+          gh run download "$CI_RUN" --name "release-$sha-$CI_ATTEMPT" --dir "$RUNNER_TEMP/validated"
+          bash scripts/verify_release_bundle.sh "$RUNNER_TEMP/validated" "$sha" "$PREVIOUS"
           result=0
-          python3 scripts/compare_artifacts.py "$RUNNER_TEMP/published.gem" "$RUNNER_TEMP/candidate.gem" || result=$?
+          python3 scripts/compare_artifacts.py "$RUNNER_TEMP/published.gem" "$RUNNER_TEMP/validated/logstash-input-elasticsearch_compat-$PREVIOUS-java.gem" || result=$?
           case "$result" in
             0) echo action=skip >> "$GITHUB_OUTPUT" ;;
             1) python3 scripts/prepare_release.py plan "$PREVIOUS" ;;
@@ -91,7 +90,7 @@ jobs:
       needs.evaluate.outputs.current == 'true' &&
       contains(fromJSON('["release","retry"]'), needs.evaluate.outputs.action)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 65
     permissions:
       contents: write
       actions: write
@@ -100,7 +99,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-      - name: Create release commit and tag atomically, or retry existing tag
+      - name: Validate and promote candidate, or retry existing tag
         env:
           ACTION: ${{ needs.evaluate.outputs.action }}
           VERSION: ${{ needs.evaluate.outputs.version }}
@@ -115,7 +114,38 @@ jobs:
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add VERSION pom.xml CHANGELOG.md
             git commit -m "chore(release): v$VERSION"
-            git tag -a "v$VERSION" -m "v$VERSION"
+            base="$(git rev-parse HEAD^)"
+            sha="$(git rev-parse HEAD)"
+            branch="release-candidate/${ github.run_id }-${ github.run_attempt }"
+            git push origin "HEAD:refs/heads/$branch"
+            trap 'git push origin --delete "$branch" || true' EXIT
+            gh workflow run ci.yml --ref "$branch"
+
+            # Only the dispatched CI run for this unique ref and exact SHA is eligible.
+            run_id=""
+            attempt=""
+            for i in $(seq 1 300); do
+              runs="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+                -f branch="$branch" -f head_sha="$sha" -f event=workflow_dispatch)"
+              run="$(jq -c --arg sha "$sha" --arg branch "$branch" --arg repo "$GITHUB_REPOSITORY" \
+                '[.workflow_runs[] | select(.head_sha == $sha and .head_branch == $branch and .head_repository.full_name == $repo)] | first // empty' <<< "$runs")"
+              if [ -n "$run" ]; then
+                if [ "$(jq -r .status <<< "$run")" = completed ]; then
+                  test "$(jq -r .conclusion <<< "$run")" = success
+                  run_id="$(jq -r .id <<< "$run")"
+                  attempt="$(jq -r .run_attempt <<< "$run")"
+                  break
+                fi
+              fi
+              sleep 10
+            done
+            [[ "$run_id" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ ]]
+            gh run download "$run_id" --name "release-$sha-$attempt" --dir "$RUNNER_TEMP/validated"
+            bash scripts/verify_release_bundle.sh "$RUNNER_TEMP/validated" "$sha" "$VERSION"
+
+            # Reject a stale candidate; the atomic fast-forward push also rejects races.
+            test "$base" = "$(git ls-remote origin refs/heads/main | cut -f1)"
+            git tag -a "v$VERSION" -m "v$VERSION" -m "CI run: $run_id/$attempt"
             git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
           else
             test "$EXISTING_TAG" = "v$VERSION"

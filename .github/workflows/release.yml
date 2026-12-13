@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag "v<version>" (matching VERSION, pom.xml and a CHANGELOG section) to publish.
+# Publish an already validated CI artifact for the exact tagged commit.
 on:
   push:
     tags: ["v*"]
@@ -14,13 +14,9 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    if: startsWith(github.ref, 'refs/tags/v')
-    uses: ./.github/workflows/ci.yml
-
   publish:
     name: Publish gem
-    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
@@ -28,9 +24,13 @@ jobs:
       url: https://rubygems.org/gems/logstash-input-elasticsearch_compat
     permissions:
       contents: write   # create the GitHub release
+      actions: read     # retrieve validated CI artifact
       id-token: write   # RubyGems trusted publishing (no stored API key)
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Check version consistency
         run: |
@@ -45,28 +45,41 @@ jobs:
           grep -q "^## $v\$" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $v' section"; exit 1; }
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21.0.13"
-          cache: maven
-
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: jruby-10.0.7.0
 
-      - name: Build gem
+      - name: Retrieve validated CI bundle
+        env:
+          GH_TOKEN: ${ github.token }
         run: |
-          mvn -B -ntp package -DskipTests
-          gem build logstash-input-elasticsearch_compat.gemspec
-          ls -l logstash-input-elasticsearch_compat-${VERSION}-java.gem
-
-      - name: Generate runtime SBOM
-        run: |
-          mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom \
-            -DincludeProvidedScope=false -DincludeTestScope=false -DincludeSystemScope=false -DoutputFormat=json
-          test -s target/bom.json
-          cp target/bom.json bom.json
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          workflow_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml" --jq .id)"
+          # Autonomous tags pin the exact CI run AND attempt in the tag annotation.
+          pin="$(git for-each-ref --format='%(contents)' "refs/tags/$GITHUB_REF_NAME" | sed -n 's/^CI run: //p')"
+          if [ -n "$pin" ]; then
+            [[ "$pin" =~ ^[0-9]+/[0-9]+$ ]]
+            run_id="${pin%/*}"
+            attempt="${pin#*/}"
+          else
+            # Manual tags must point to a commit that already passed standalone CI.
+            run="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+              -f head_sha="$sha" -f status=success -f per_page=100 | \
+              jq -c --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --arg tag "$GITHUB_REF_NAME" \
+              '[.workflow_runs[] | select(.head_sha == $sha and .head_repository.full_name == $repo and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch") and (.head_branch == "main" or .head_branch == $tag))] | first // empty')"
+            test -n "$run" || { echo "::error::No successful CI bundle for tagged commit; dispatch CI on the tag, then retry."; exit 1; }
+            run_id="$(jq -r .id <<< "$run")"
+            attempt="$(jq -r .run_attempt <<< "$run")"
+          fi
+          [[ "$run_id" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt" | \
+            jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --argjson workflow "$workflow_id" \
+            '.head_sha == $sha and .head_repository.full_name == $repo and .workflow_id == $workflow and .conclusion == "success" and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch")' >/dev/null
+          gh run download "$run_id" --name "release-$sha-$attempt" --dir "$RUNNER_TEMP/validated"
+          bash scripts/verify_release_bundle.sh "$RUNNER_TEMP/validated" "$sha" "$VERSION"
+          cp "$RUNNER_TEMP/validated/"{logstash-input-elasticsearch_compat-$VERSION-java.gem,bom.json,SHA256SUMS} .
+          echo "Publishing CI run $run_id attempt $attempt, commit $sha" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check whether this version is already on RubyGems
         id: published
@@ -92,9 +105,7 @@ jobs:
           gem="logstash-input-elasticsearch_compat-${VERSION}-java.gem"
           curl --fail --retry 5 --retry-all-errors --silent --show-error \
             "https://rubygems.org/downloads/$gem" -o "$RUNNER_TEMP/published.gem"
-          python3 scripts/compare_artifacts.py "$RUNNER_TEMP/published.gem" "$gem"
-          cp "$RUNNER_TEMP/published.gem" "$gem"
-          sha256sum "$gem" bom.json > SHA256SUMS
+          cmp "$RUNNER_TEMP/published.gem" "$gem" || { echo "::error::Published gem differs byte-for-byte from validated CI artifact"; exit 1; }
 
       - name: Create GitHub release
         env:
