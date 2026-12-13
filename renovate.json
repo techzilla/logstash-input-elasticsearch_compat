@@ -1,7 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    ":semanticCommitTypeAll(chore)"
   ],
   "baseBranchPatterns": [
     "main"
@@ -35,20 +36,11 @@
         "io.netty:*"
       ],
       "groupName": "Netty"
-    },
-    {
-      "description": "log4j-api is provided by Logstash and log4j-core is test-only; neither ships in the gem, so updates are not releasable",
-      "matchManagers": [
-        "maven"
-      ],
-      "matchPackageNames": [
-        "org.apache.logging.log4j:*"
-      ],
-      "semanticCommitType": "chore"
     }
   ],
   "vulnerabilityAlerts": {
     "enabled": true,
+    "semanticCommitType": "fix",
     "minimumReleaseAge": "0 days"
   },
   "osvVulnerabilityAlerts": true,

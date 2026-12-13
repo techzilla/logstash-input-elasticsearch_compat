@@ -7,7 +7,7 @@ changelog by hand.
 ## How it works
 
 1. Every change lands on `main` as a squash merge whose subject is the PR title, e.g.
-   `fix: reject empty bulk bodies` or `fix(deps): update Netty to 4.1.141`.
+   `fix: reject empty bulk bodies` or `fix(deps): update netty to 4.1.141 [SECURITY]`.
 2. On each push to `main`, [release.yml](.github/workflows/release.yml) runs release-please. It
    reads the commits since the last `vX.Y.Z` release:
    - only `chore`, `ci`, `test`, `build`, `docs`, `style`, `refactor`: nothing to release.
@@ -34,22 +34,27 @@ previous version. Later releases are tagged by release-please.
 
 ## Dependency updates
 
-Renovate labels each update with its commit type, using its default rule:
+Releases happen for security fixes, not for routine dependency updates.
 
-- `fix(deps)`: Maven dependencies shipped in the gem (compile scope: Netty, Jackson). These
-  trigger a patch release.
-- `chore(deps)`: everything else: test dependencies, Maven plugins, GitHub Actions, toolchain
-  pins and log4j (provided by Logstash, not shipped). No release.
-
-Security fixes come from GitHub's Dependabot alerts (enabled in the repository settings) and the
-OSV database (`osvVulnerabilityAlerts`, experimental, direct dependencies only). Renovate opens
-them immediately, ignoring the 3-day minimum release age, with `[SECURITY]` in the title.
+- Routine updates are `chore(deps)` (`:semanticCommitTypeAll(chore)`): they keep `main` current
+  and never release. Patch and minor updates merge automatically once CI passes; majors wait
+  for review.
+- Security updates are `fix(deps): ... [SECURITY]` (`vulnerabilityAlerts.semanticCommitType`)
+  and release a patch. Renovate opens them immediately, ignoring the 3-day minimum release age,
+  from GitHub's Dependabot alerts (enabled in the repository settings) and the OSV database
+  (`osvVulnerabilityAlerts`, experimental, direct dependencies only). A security fix in a
+  dependency the gem does not ship (test libraries, log4j) also releases, harmlessly.
 
 Grype is a gate, not a trigger: CI fails any build with a high or critical vulnerability in its
 runtime dependencies, and the daily published-release audit alerts when the released gem is
 affected.
 
-Patch and minor updates merge automatically once CI passes; major updates wait for review.
+**Advisory after a routine update.** If Renovate already moved `main` to a fixed version as a
+routine update before the advisory appeared, Renovate has nothing left to open, so nothing
+releases. The 3-day minimum release age makes this less likely, but when the daily
+published-release audit fails while CI on `main` passes, release by hand: merge a PR whose
+title is `fix(security): release patched <dependency> (<CVE>)` (an empty commit is enough).
+
 A vulnerability that is only fixed by overriding a transitive dependency needs a hand-written
 `fix(deps): ...` commit.
 
