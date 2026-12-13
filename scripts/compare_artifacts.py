@@ -4,6 +4,7 @@
 Ignore archive timestamps/order and documented non-runtime entries only.
 Exit 0 equivalent, 1 different, 2 error. Never treat an error as a change.
 """
+import difflib
 import hashlib
 import io
 import json
@@ -46,7 +47,7 @@ def tar_entries(blob):
         return entries
 
 
-def jar_entries(blob):
+def jar_contents(blob):
     with zipfile.ZipFile(io.BytesIO(blob)) as archive:
         entries = {}
         seen = set()
@@ -60,8 +61,44 @@ def jar_entries(blob):
                 # Full build POM includes test/plugin versions; dependency
                 # bytecode and dependency-owned metadata remain compared.
                 continue
-            entries[item.filename] = digest(archive.read(item))
+            entries[item.filename] = archive.read(item)
         return entries
+
+def jar_entries(blob):
+    return {name: digest(data) for name, data in jar_contents(blob).items()}
+
+
+def report_jar_differences(name, old, new, emit=print):
+    """Explain normalized entry differences; do not alter equivalence rules."""
+    before, after = jar_contents(old), jar_contents(new)
+    added = sorted(after.keys() - before.keys())
+    removed = sorted(before.keys() - after.keys())
+    modified = sorted(key for key in before.keys() & after.keys()
+                      if before[key] != after[key])
+    for label, keys in (("Added", added), ("Removed", removed), ("Modified", modified)):
+        for key in keys:
+            emit(f"  {label}: {name}!/{key}")
+            if label != "Modified" or not key.startswith("META-INF/"):
+                continue
+            if not (key.endswith((".MF", ".properties", ".xml", ".txt", ".json"))
+                    or key.startswith("META-INF/services/")):
+                continue
+            # Cap text diagnostics to avoid dumping arbitrary binary/large data.
+            if max(len(before[key]), len(after[key])) > 65536:
+                continue
+            try:
+                a, b = before[key].decode("utf-8"), after[key].decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            for line in difflib.unified_diff(a.splitlines(), b.splitlines(),
+                                             fromfile="published", tofile="candidate", lineterm=""):
+                emit("    " + line)
+    emit(f"  JAR entries: {len(added)} added, {len(removed)} removed, {len(modified)} modified")
+
+
+def gem_payload(path):
+    outer = tar_entries(pathlib.Path(path).read_bytes())
+    return tar_entries(outer["data.tar.gz"][1])
 
 
 def spec(path):
@@ -71,8 +108,7 @@ def spec(path):
 
 def fingerprint(path):
     metadata = spec(path)
-    outer = tar_entries(pathlib.Path(path).read_bytes())
-    inner = tar_entries(outer["data.tar.gz"][1])
+    inner = gem_payload(path)
     entries = {}
     for name, (mode, data) in inner.items():
         if name.startswith("docs/") or name.endswith(".gemspec") and "/" not in name:
@@ -97,8 +133,16 @@ def compare(old, new):
                if old_entries.get(name) != new_entries.get(name)]
     if old_meta != new_meta:
         changed.insert(0, "gem runtime metadata")
+    jar_changes = [name for name in changed if name.endswith(".jar")
+                   and name in old_entries and name in new_entries]
+    if jar_changes:
+        old_payload, new_payload = gem_payload(old), gem_payload(new)
     for name in changed:
         print(f"Changed: {name}")
+        if name in jar_changes:
+            if old_entries[name][0] != new_entries[name][0]:
+                print(f"  Executable mode: {old_entries[name][0]:o} -> {new_entries[name][0]:o}")
+            report_jar_differences(name, old_payload[name][1], new_payload[name][1])
     if not changed:
         print("Equivalent runtime artifacts")
     return bool(changed)

@@ -1,0 +1,72 @@
+name: Artifact diagnostics
+on:
+  pull_request:
+    paths:
+      - scripts/compare_artifacts.py
+      - .github/workflows/artifact-diagnostics.yml
+  workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: Successful standalone CI run ID (leave blank for latest successful main CI)
+        required: false
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21.0.13"
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: jruby-10.0.7.0
+      - name: Compare retained CI artifact with published artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN: ${{ inputs.ci_run_id }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          workflow_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml" --jq .id)"
+          if [ -n "$REQUESTED_RUN" ]; then
+            [[ "$REQUESTED_RUN" =~ ^[0-9]+$ ]]
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REQUESTED_RUN")"
+          else
+            args=(-f branch=main -f status=success -f per_page=100)
+            if [ -n "$BASE_SHA" ]; then args+=(-f "head_sha=$BASE_SHA"); fi
+            run="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" "${args[@]}" |
+              jq -c '[.workflow_runs[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")] | first // empty')"
+          fi
+          test -n "$run"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --argjson wf "$workflow_id" \
+            '.workflow_id == $wf and .head_repository.full_name == $repo and .conclusion == "success" and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch")' <<< "$run" >/dev/null
+          run_id="$(jq -r .id <<< "$run")"
+          sha="$(jq -r .head_sha <<< "$run")"
+          attempt="$(jq -r .run_attempt <<< "$run")"
+          echo "Comparing retained CI run $run_id attempt $attempt, commit $sha"
+          gh run download "$run_id" --name "release-$sha-$attempt" --dir "$RUNNER_TEMP/validated"
+          shopt -s nullglob
+          gems=("$RUNNER_TEMP/validated/"logstash-input-elasticsearch_compat-*-java.gem)
+          test "${#gems[@]}" = 1
+          filename="$(basename "${gems[0]}")"
+          version="${filename#logstash-input-elasticsearch_compat-}"
+          version="${version%-java.gem}"
+          bash scripts/verify_release_bundle.sh "$RUNNER_TEMP/validated" "$sha" "$version"
+          curl --fail --retry 3 --silent --show-error \
+            "https://rubygems.org/downloads/$filename" -o "$RUNNER_TEMP/published.gem"
+          result=0
+          python3 scripts/compare_artifacts.py "$RUNNER_TEMP/published.gem" "${gems[0]}" || result=$?
+          case "$result" in
+            0) echo "Equivalent" ;;
+            1) echo "Differences found; see entry diagnostics above" ;;
+            *) exit "$result" ;;
+          esac

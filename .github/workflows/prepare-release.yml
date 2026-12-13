@@ -44,6 +44,11 @@ jobs:
         if: steps.current.outputs.current == 'true'
         id: registry
         run: python3 scripts/prepare_release.py discover
+      - uses: actions/setup-java@v6
+        if: steps.registry.outputs.published != '' && steps.registry.outputs.current == steps.registry.outputs.published
+        with:
+          distribution: temurin
+          java-version: "21.0.13"
       - uses: ruby/setup-ruby@v1
         if: steps.registry.outputs.published != '' && steps.registry.outputs.current == steps.registry.outputs.published
         with:
