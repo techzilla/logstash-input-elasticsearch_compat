@@ -67,18 +67,18 @@ class ReleaseTests(unittest.TestCase):
     @patch("prepare_release.Path")
     @patch("prepare_release.tag_exists", return_value=False)
     def test_version_policy_without_tag(self, tag_exists, path):
-        path.return_value.read_text.return_value = "0.1.0\\n"
+        path.return_value.read_text.return_value = "0.1.0\n"
         self.assertEqual(determine_version("")[::2], ("0.1.0", "initial"))
         self.assertEqual(determine_version("0.1.0")[::2], ("1.0.0", "missing-tag"))
-        path.return_value.read_text.return_value = "2.4.7\\n"
+        path.return_value.read_text.return_value = "2.4.7\n"
         self.assertEqual(determine_version("2.4.7")[::2], ("3.0.0", "missing-tag"))
 
     @patch("prepare_release.Path")
     @patch("prepare_release.tag_exists", return_value=True)
     @patch("prepare_release.validate_tag", return_value="v0.1.0")
-    @patch("prepare_release.subprocess.check_output", return_value="fix: repair\\0")
+    @patch("prepare_release.subprocess.check_output", return_value="fix: repair\0")
     def test_tagged_version_policy(self, log, validate, tag_exists, path):
-        path.return_value.read_text.return_value = "0.1.0\\n"
+        path.return_value.read_text.return_value = "0.1.0\n"
         self.assertEqual(determine_version("0.1.0")[::2], ("0.1.1", "conventional"))
         validate.assert_called_once_with("0.1.0")
 
@@ -87,7 +87,7 @@ class ReleaseTests(unittest.TestCase):
     @patch("prepare_release.output")
     @patch("prepare_release.tag_exists")
     def test_discovery_does_not_read_tags(self, tag_exists, output, published, path):
-        path.return_value.read_text.return_value = "0.1.0\\n"
+        path.return_value.read_text.return_value = "0.1.0\n"
         discover()
         output.assert_called_once_with(current="0.1.0", published="0.1.0")
         tag_exists.assert_not_called()
@@ -97,7 +97,7 @@ class ReleaseTests(unittest.TestCase):
     @patch("prepare_release.output")
     @patch("prepare_release.tag_exists", return_value=False)
     def test_untagged_publication_needs_no_recovery(self, tag_exists, output, published, path):
-        path.return_value.read_text.return_value = "0.1.0\\n"
+        path.return_value.read_text.return_value = "0.1.0\n"
         reconcile()
         output.assert_called_once_with(action="none")
 
@@ -107,9 +107,16 @@ class ReleaseTests(unittest.TestCase):
     @patch("prepare_release.tag_exists", return_value=True)
     @patch("prepare_release.validate_tag", return_value="v0.1.1")
     def test_retry_pending_release(self, validate, tag_exists, output, published, path):
-        path.return_value.read_text.return_value = "0.1.1\\n"
+        path.return_value.read_text.return_value = "0.1.1\n"
         reconcile()
         output.assert_called_once_with(action="retry", version="0.1.1", tag="v0.1.1")
+
+    @patch("prepare_release.determine_version", return_value=("0.1.0", [], "initial"))
+    @patch("prepare_release.tag_exists", return_value=True)
+    @patch("prepare_release.output")
+    def test_initial_pending_tag(self, output, tag_exists, determine):
+        plan("")
+        output.assert_called_once_with(action="pending", version="0.1.0", policy="initial")
 
     def test_block_ambiguous(self):
         for commits in (["docs: update"], ["fix: repair", "unclassified"]):

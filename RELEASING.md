@@ -100,7 +100,8 @@ Any comparison error blocks publication.
 By default prepare-release runs in dry-run mode. Set the repository Actions
 variable AUTO_RELEASE=true only after reviewing dry-run results, verifying
 required checks, confirming trusted publishing, and exercising the tests.
-No special-case versions or historical source commits are required.
+No special-case versions or historical source commits are required. The initial release's
+version is selected from VERSION; its tag is created only after validated main CI.
 Publication reconciliation independently retries pending tagged versions and
 incomplete pipeline-managed releases. Untagged historical releases and manual
 publications do not need GitHub Release assets. An in-flight version mismatch is

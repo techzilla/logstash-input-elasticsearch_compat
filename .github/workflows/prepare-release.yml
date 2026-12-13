@@ -211,7 +211,8 @@ jobs:
             gh run download "$run_id" --name "release-$sha-$attempt" --dir "$RUNNER_TEMP/validated"
             bash scripts/verify_release_bundle.sh "$RUNNER_TEMP/validated" "$sha" "$VERSION"
 
-            # Reject a stale candidate; the atomic fast-forward push also rejects races.
+            # Reject a stale candidate or a concurrently changed registry baseline.
+            test "$(git show HEAD^:VERSION)" = "$(python3 -c 'import sys; sys.path.insert(0,"scripts"); from prepare_release import published; print(published() or "")')"
             test "$base" = "$(git ls-remote origin refs/heads/main | cut -f1)"
             git tag -a "v$VERSION" -m "v$VERSION" -m "CI run: $run_id/$attempt"
             git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"

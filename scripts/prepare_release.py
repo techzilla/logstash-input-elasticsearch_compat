@@ -156,7 +156,7 @@ def determine_version(previous):
     tag = validate_tag(previous)
     messages = subprocess.check_output(
         ["git", "log", "--first-parent", "--format=%B%x00", f"{tag}..HEAD"],
-        text=True).split("\\0")
+        text=True).split("\0")
     level, notes = classify([message.strip() for message in messages if message.strip()])
     return bump(previous, level), notes, "conventional"
 
@@ -164,6 +164,9 @@ def determine_version(previous):
 def plan(previous):
     new, notes, policy = determine_version(previous)
     if tag_exists(new):
+        if policy == "initial":
+            output(action="pending", version=new, policy=policy)
+            return
         raise ValueError(f"tag v{new} already exists")
     print(f"Release version: {previous or '(unpublished)'} -> {new} ({policy})")
     for note in notes:
