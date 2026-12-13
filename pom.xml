@@ -7,7 +7,7 @@
   <groupId>org.logstash.plugins.inputs</groupId>
   <artifactId>logstash-input-elasticsearch_compat</artifactId>
   <!-- Updated with VERSION by release-please -->
-  <version>0.1.0</version> <!-- x-release-please-version -->
+  <version>0.1.1</version> <!-- x-release-please-version -->
   <packaging>jar</packaging>
 
   <properties>

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/techzilla/logstash-input-elasticsearch_compat/compare/v0.1.0...v0.1.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* sandbox release-please releasable commit ([12bc0cc](https://github.com/techzilla/logstash-input-elasticsearch_compat/commit/12bc0cc7f07a1e2afcd7e8fbb6b67e674c367b18))
+
 ## 0.1.0
 
 First release.
