@@ -42,5 +42,11 @@
   "vulnerabilityAlerts": {
     "enabled": true,
     "minimumReleaseAge": "0 days"
-  }
+  },
+  "hostRules": [
+    {
+      "matchHost": "repo.maven.apache.org",
+      "concurrentRequestLimit": 1
+    }
+  ]
 }
