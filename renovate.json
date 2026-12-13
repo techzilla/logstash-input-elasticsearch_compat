@@ -51,6 +51,7 @@
     "enabled": true,
     "minimumReleaseAge": "0 days"
   },
+  "osvVulnerabilityAlerts": true,
   "hostRules": [
     {
       "matchHost": "repo.maven.apache.org",

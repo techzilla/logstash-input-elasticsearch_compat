@@ -6,8 +6,6 @@ on:
   pull_request:
   schedule:
     - cron: '23 5 * * *'
-  # Dispatched by release.yml on the release PR branch: PRs opened with
-  # GITHUB_TOKEN do not trigger pull_request workflows.
   workflow_dispatch:
   # Called by release.yml to build and test the tagged commit, keeping its gem.
   workflow_call:

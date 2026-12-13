@@ -14,16 +14,18 @@ changelog by hand.
    - any `fix`, `perf` or `revert`: patch. Any `feat`: minor. `!` after the type or a
      `BREAKING CHANGE:` footer: major.
    It then opens or updates one release PR that bumps `VERSION`, `pom.xml`,
-   `.release-please-manifest.json` and `CHANGELOG.md`.
-3. Merge the release PR when you want to release. release-please tags the merge commit and
-   creates the GitHub release. The same workflow then runs the full [CI](.github/workflows/ci.yml)
+   `.release-please-manifest.json` and `CHANGELOG.md`, and enables auto-merge on it.
+3. When the required CI check passes on the release PR, GitHub merges it. release-please tags
+   the merge commit and creates the GitHub release. The same workflow then runs the full [CI](.github/workflows/ci.yml)
    (unit, Ruby, Docker integration tests, Grype audit) on the tagged commit, and publishes that
    exact gem to RubyGems, verifies the published bytes, and attaches the gem, SBOM and checksums
    to the GitHub release.
 
-The release PR is created with `GITHUB_TOKEN`, which does not trigger `pull_request` workflows,
-so release.yml dispatches CI on the release PR branch. That run reports the required
-"Unit, Ruby and integration tests" check on the PR's commit.
+release-please runs with a token from the release GitHub App. Pull requests and merges made
+with the built-in `GITHUB_TOKEN` trigger no workflows: the release PR would get no CI (so the
+required check could never pass) and merging it would not start the release. Without the App
+configured, release.yml falls back to `GITHUB_TOKEN` and warns; then approve the release PR's
+parked CI run ("Approve workflows to run") and merge it by hand.
 
 0.1.0 was published before release-please and has no tag. `bootstrap-sha` in
 [release-please-config.json](release-please-config.json) names its source commit (rebuilt and
@@ -38,6 +40,14 @@ Renovate labels each update with its commit type, using its default rule:
   trigger a patch release.
 - `chore(deps)`: everything else: test dependencies, Maven plugins, GitHub Actions, toolchain
   pins and log4j (provided by Logstash, not shipped). No release.
+
+Security fixes come from GitHub's Dependabot alerts (enabled in the repository settings) and the
+OSV database (`osvVulnerabilityAlerts`, experimental, direct dependencies only). Renovate opens
+them immediately, ignoring the 3-day minimum release age, with `[SECURITY]` in the title.
+
+Grype is a gate, not a trigger: CI fails any build with a high or critical vulnerability in its
+runtime dependencies, and the daily published-release audit alerts when the released gem is
+affected.
 
 Patch and minor updates merge automatically once CI passes; major updates wait for review.
 A vulnerability that is only fixed by overriding a transitive dependency needs a hand-written
@@ -59,12 +69,19 @@ Commits.
    `rubygems`. No API key is stored; the workflow exchanges a GitHub OIDC token.
 2. GitHub repository settings:
    - Environment `rubygems` (optionally with a required reviewer to approve each publish).
-   - Actions > General: allow GitHub Actions to create and approve pull requests.
+   - Dependabot alerts enabled (Settings > Advanced Security), so Renovate sees advisories.
+   - Release GitHub App (see below); without it, also allow GitHub Actions to create and approve
+     pull requests (Actions > General).
    - Squash merging with the PR title as the commit subject and the PR body as the message;
      auto-merge enabled.
    - Ruleset on `main`: require the "Unit, Ruby and integration tests" check, block force pushes
      and deletion.
 3. Install the Renovate GitHub App for the repository.
+4. Create the release GitHub App: a private App owned by you, installed only on this repository,
+   no webhook, with repository permissions **Contents**, **Pull requests** and **Issues** set to
+   read and write. Store its client ID as the Actions variable `RELEASE_APP_CLIENT_ID` and a
+   generated private key as the Actions secret `RELEASE_APP_PRIVATE_KEY`. It needs no bypass in
+   the ruleset: its release PR passes the same required check as any other PR.
 
 ## Verifying locally
 
