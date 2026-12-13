@@ -7,18 +7,13 @@ Releases are published by GitHub Actions ([release.yml](.github/workflows/releas
 ## One-time setup
 
 1. Create a [RubyGems](https://rubygems.org) account with MFA enabled.
-2. On rubygems.org, add a **trusted publisher** (for a gem not yet published, use
-   *Pending trusted publishers* in your profile):
+2. On rubygems.org, verify the **trusted publisher** for the existing published gem:
    - Gem name: `logstash-input-elasticsearch_compat`
    - Repository owner / name: `techzilla` / `logstash-input-elasticsearch_compat`
    - Workflow filename: `release.yml`
    - Environment: `rubygems`
 3. In the GitHub repository settings, create the `rubygems` environment. Optionally require a
    reviewer so each publish waits for approval.
-
-For the first publication using a pending trusted publisher, set the repository Actions
-variable `RUBYGEMS_OWNER_ID` to the numeric account ID shown on the RubyGems
-Pending Trusted Publishers page. Existing gems do not require this variable.
 
 No API key is stored anywhere: the workflow exchanges a short-lived GitHub OIDC token for a
 RubyGems credential.
@@ -98,8 +93,9 @@ Any comparison error blocks publication.
 By default prepare-release runs in dry-run mode. Set the repository Actions
 variable AUTO_RELEASE=true only after reviewing dry-run results, verifying
 required checks, confirming trusted publishing, and exercising the tests.
-The initial release is explicit: push the intended version tag after these
-workflows land. Subsequent automated releases update VERSION, pom.xml and
+The gem is already published. Verify that the latest published Java gem has a
+matching Git tag and that release reconciliation succeeds before enabling
+AUTO_RELEASE. Automated releases update VERSION, pom.xml and
 CHANGELOG.md, atomically push the release commit and tag, then explicitly
 dispatch release.yml with the built-in GITHUB_TOKEN. No GitHub App private
 key or personal token is required. A failed publication retries the same

@@ -82,8 +82,6 @@ jobs:
 
       - uses: rubygems/configure-rubygems-credentials@v2.2.0
         if: steps.published.outputs.exists != 'true'
-        with:
-          owner: ${{ vars.RUBYGEMS_OWNER_ID }}
 
       - name: Publish to RubyGems
         if: steps.published.outputs.exists != 'true'
