@@ -31,6 +31,19 @@ jobs:
           distribution: temurin
           java-version: "21.0.13"
           cache: maven
+      - name: Generate published release runtime SBOM
+        if: steps.published.outputs.version != ''
+        run: |
+          mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom \
+            -DincludeProvidedScope=false -DincludeTestScope=false -DincludeSystemScope=false -DoutputFormat=json
+          test -s target/bom.json
+
       - name: Audit runtime graph of the published release
         if: steps.published.outputs.version != ''
-        run: mvn -B -ntp dependency-check:check -Paudit
+        uses: anchore/scan-action@v7
+        with:
+          sbom: target/bom.json
+          severity-cutoff: high
+          fail-build: true
+          output-format: table
+          cache-db: true

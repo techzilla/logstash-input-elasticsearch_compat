@@ -67,8 +67,11 @@ Install the hosted Renovate GitHub App for this repository. Enable GitHub
 dependency graph and vulnerability alerts. Renovate handles direct updates;
 transitive-only vulnerabilities may need an explicit dependency-management
 override. Major upgrades require human review. CI audits runtime dependencies
-using the existing OWASP profile; configure scanner access/cache if its data
-sources are rate limited. Audit failures block releases.
+by generating a CycloneDX SBOM of resolved Maven compile/runtime dependencies
+and scanning it with Anchore Grype. The same scanner runs against the published
+release's dependency graph daily. High or critical findings and scanner failures
+block CI; no NVD API key is required. The original OWASP audit profile remains
+available for optional local use (configure an NVD API key separately).
 
 CI runs on pull requests, main pushes, and daily. Successful main CI triggers
 prepare-release.yml. It verifies the tested commit is still main, compares

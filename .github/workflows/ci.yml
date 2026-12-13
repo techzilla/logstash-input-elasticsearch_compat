@@ -48,8 +48,20 @@ jobs:
       - name: Ruby specs
         run: ruby -S rspec spec/inputs
 
+      - name: Generate resolved runtime SBOM
+        run: |
+          mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom \
+            -DincludeProvidedScope=false -DincludeTestScope=false -DincludeSystemScope=false -DoutputFormat=json
+          test -s target/bom.json
+
       - name: Runtime dependency audit
-        run: mvn -B -ntp dependency-check:check -Paudit
+        uses: anchore/scan-action@v7
+        with:
+          sbom: target/bom.json
+          severity-cutoff: high
+          fail-build: true
+          output-format: table
+          cache-db: true
 
       - name: Upload test reports
         if: failure()
