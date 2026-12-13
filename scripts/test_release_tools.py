@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
-from compare_artifacts import jar_entries, OWN_POM
+from compare_artifacts import jar_entries, report_jar_differences, OWN_POM
 from prepare_release import classify, bump, discover, determine_version, reconcile, plan
 
 
@@ -33,6 +33,24 @@ class ReleaseTests(unittest.TestCase):
                          jar_entries(jar([(OWN_POM, b"new")])))
         self.assertNotEqual(jar_entries(jar([("META-INF/maven/io.netty/x/pom.xml", b"old")])),
                             jar_entries(jar([("META-INF/maven/io.netty/x/pom.xml", b"new")])))
+
+    def test_jar_diagnostics(self):
+        before = jar([("META-INF/MANIFEST.MF", b"Created-By: old\n"),
+                      ("removed.class", b"old"), ("changed.class", b"old"),
+                      (OWN_POM, b"old")])
+        after = jar([("META-INF/MANIFEST.MF", b"Created-By: new\n"),
+                     ("added.class", b"new"), ("changed.class", b"new"),
+                     (OWN_POM, b"new")])
+        lines = []
+        report_jar_differences("x.jar", before, after, emit=lines.append)
+        result = "\n".join(lines)
+        self.assertIn("Added: x.jar!/added.class", result)
+        self.assertIn("Removed: x.jar!/removed.class", result)
+        self.assertIn("Modified: x.jar!/changed.class", result)
+        self.assertIn("-Created-By: old", result)
+        self.assertIn("+Created-By: new", result)
+        self.assertNotIn(OWN_POM, result)
+        self.assertIn("1 added, 1 removed, 2 modified", result)
 
     def test_release_intent(self):
         self.assertEqual(classify(["deps(deps): update Netty", "ci: update runner"])[0], 1)

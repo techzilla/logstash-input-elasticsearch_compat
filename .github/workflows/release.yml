@@ -45,6 +45,10 @@ jobs:
           grep -q "^## $v\$" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $v' section"; exit 1; }
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21.0.13"
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: jruby-10.0.7.0

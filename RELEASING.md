@@ -95,7 +95,10 @@ timestamps/order, the project's embedded build POM, top-level Markdown,
 standalone docs and the raw gemspec (runtime gem metadata is compared).
 Bytecode changes including debug information can still cause differences.
 Licensing, runtime resources, dependency metadata and JAR contents are compared.
-Any comparison error blocks publication.
+Any comparison error blocks publication. Changed JARs report added, removed,
+and modified entries plus text diffs for selected META-INF metadata. The
+Artifact diagnostics workflow can compare an existing retained CI bundle
+against its same-version RubyGems artifact without rebuilding either.
 
 By default prepare-release runs in dry-run mode. Set the repository Actions
 variable AUTO_RELEASE=true only after reviewing dry-run results, verifying
