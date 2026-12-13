@@ -262,6 +262,7 @@
                 <logstash.image>${logstash.image}</logstash.image>
                 <otelcol.version>${otelcol.version}</otelcol.version>
                 <plugin.gem>${project.build.directory}/logstash-input-elasticsearch_compat.gem</plugin.gem>
+                <project.version>${project.version}</project.version>
                 <bench.dir>${project.build.directory}/bench</bench.dir>
               </systemPropertyVariables>
             </configuration>

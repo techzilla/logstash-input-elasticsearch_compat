@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -18,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** T039 (US5, SC-007): license/notice in the JAR and gem; docs cover every setting. */
 class PackagingIT {
     private static final Path JAR = Path.of("target/logstash-input-elasticsearch_compat-"
-        + System.getProperty("project.version", "0.1.0") + ".jar");
+        + Objects.requireNonNull(System.getProperty("project.version"), "project.version (set by failsafe)") + ".jar");
 
     @Test
     void jarCarriesLicenseAndAllNotices() throws Exception {

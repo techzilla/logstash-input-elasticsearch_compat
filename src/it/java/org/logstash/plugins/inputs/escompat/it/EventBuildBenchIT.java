@@ -7,6 +7,7 @@ import org.testcontainers.utility.MountableFile;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -19,6 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class EventBuildBenchIT {
     private static final double P99_LIMIT_MS = 20.0;
+    private static final String VERSION = Objects.requireNonNull(System.getProperty("project.version"),
+        "project.version (set by failsafe)");
 
     @Test
     void eventBuildTimes() {
@@ -27,8 +30,8 @@ class EventBuildBenchIT {
         try (GenericContainer<?> c = new GenericContainer<>(System.getProperty("logstash.image",
             "docker.elastic.co/logstash/logstash:9.5.6"))) {
             c.withCopyFileToContainer(MountableFile.forHostPath(
-                    Path.of("vendor/jar-dependencies/org/logstash/plugins/inputs/logstash-input-elasticsearch_compat/0.1.0/"
-                        + "logstash-input-elasticsearch_compat-0.1.0.jar")), jar)
+                    Path.of("vendor/jar-dependencies/org/logstash/plugins/inputs/logstash-input-elasticsearch_compat/"
+                        + VERSION + "/logstash-input-elasticsearch_compat-" + VERSION + ".jar")), jar)
                 .withCopyFileToContainer(MountableFile.forHostPath(bodies.resolve("000.ndjson")), "/tmp/bench/000.ndjson")
                 .withCopyFileToContainer(MountableFile.forClasspathResource("bench/event_build_bench.rb"), "/tmp/bench.rb")
                 .withCommand("bin/ruby", "-I", "logstash-core/lib", "/tmp/bench.rb", jar, "/tmp/bench")
