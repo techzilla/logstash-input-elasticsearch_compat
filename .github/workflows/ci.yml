@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * *'
 
 permissions:
   contents: read
@@ -19,10 +22,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Versions match mise.toml (Logstash 9.5.6's bundled JDK and JRuby).
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21.0.13"
@@ -36,15 +39,57 @@ jobs:
         run: gem install rspec -v "~> 3.13" --no-document
 
       # Unit tests, shaded JAR, gem build, then real Logstash + exporter in Docker.
+      - name: Release tooling tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       - name: Maven verify (integration)
         run: mvn -B -ntp verify -Pintegration
 
       - name: Ruby specs
         run: ruby -S rspec spec/inputs
 
+      - name: Generate resolved runtime SBOM
+        run: |
+          mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom \
+            -DincludeProvidedScope=false -DincludeTestScope=false -DincludeSystemScope=false -DoutputFormat=json
+          test -s target/bom.json
+
+      - name: Runtime dependency audit
+        uses: anchore/scan-action@v7
+        with:
+          sbom: target/bom.json
+          severity-cutoff: high
+          fail-build: true
+          output-format: table
+          cache-db: true
+
+      # Retain the exact gem built by Maven before the integration tests.
+      - name: Assemble validated release bundle
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          bundle="$RUNNER_TEMP/release"
+          mkdir -p "$bundle"
+          cp target/logstash-input-elasticsearch_compat.gem "$bundle/logstash-input-elasticsearch_compat-$version-java.gem"
+          cp target/bom.json "$bundle/bom.json"
+          git rev-parse HEAD > "$bundle/source.sha"
+          (cd "$bundle" && sha256sum "logstash-input-elasticsearch_compat-$version-java.gem" bom.json > SHA256SUMS)
+          bash scripts/verify_release_bundle.sh "$bundle" "$(git rev-parse HEAD)" "$version"
+
+      - name: Retain validated release bundle
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Upload test reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-reports
           path: |
