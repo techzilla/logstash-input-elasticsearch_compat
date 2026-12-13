@@ -89,9 +89,15 @@ Any comparison error blocks publication.
 By default prepare-release runs in dry-run mode. Set the repository Actions
 variable AUTO_RELEASE=true only after reviewing dry-run results, verifying
 required checks, confirming trusted publishing, and exercising the tests.
-The gem is already published. Verify that the latest published Java gem has a
-matching Git tag and that release reconciliation succeeds before enabling
-AUTO_RELEASE. Automated releases update VERSION, pom.xml and CHANGELOG.md
+Version 0.1.0 was published from a desktop before CI automation and has no
+Git tag or retained CI artifact. For that untagged version only, the historical
+commit 8930f20a8679b148b7aa6f325c4f2e65dd3b3908 is the commit-classification
+cutoff. Its runtime source matches the preceding release-readiness commit;
+it is not asserted to be verified build provenance. The actual RubyGems
+artifact remains the comparison baseline. The daily published-dependency
+audit uses the historical source graph for this version. All later versions
+require matching tags and GitHub release assets. Review the dry-run decision
+before enabling AUTO_RELEASE. Automated releases update VERSION, pom.xml and CHANGELOG.md
 on a temporary release-candidate branch, explicitly dispatch standalone CI,
 and wait for success on that exact commit. CI retains the integration-tested
 gem, resolved runtime Maven SBOM, checksums and source SHA for 90 days.
@@ -105,8 +111,7 @@ same tag and original artifact on subsequent successful main CI; no new
 version is allocated. If the artifact expires, publication fails closed and
 requires manual recovery. If the gem already exists on RubyGems, its bytes
 must match the validated gem before creating or updating GitHub Release
-assets. Historical desktop-published releases without a retained CI bundle
-require explicit baseline reconciliation; do not republish them. The published-dependency audit resolves the graph at the
+assets. The untagged historical 0.1.0 release is exempt from GitHub release asset reconciliation; do not republish it. The published-dependency audit resolves the graph at the
 published tag; it is not a scan of the downloaded shaded binary.
 
 Manual dispatch of Release must select a stable vX.Y.Z tag. Manual release

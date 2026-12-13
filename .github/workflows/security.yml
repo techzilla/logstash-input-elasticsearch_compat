@@ -22,7 +22,8 @@ jobs:
             echo "::notice::No published gem to audit."
             exit 0
           fi
-          git checkout --detach "v$version"
+          ref="$(python3 -c 'import sys; sys.path.insert(0,"scripts"); from prepare_release import published_ref; print(published_ref(sys.argv[1]))' "$version")"
+          git checkout --detach "$ref"
           test "$(cat VERSION)" = "$version"
           echo version="$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v6

@@ -4,9 +4,10 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 from compare_artifacts import jar_entries, OWN_POM
-from prepare_release import classify, bump
+from prepare_release import classify, bump, baseline, published_ref, LEGACY_CUTOFF
 
 
 def jar(entries, reverse=False, date=(2020, 1, 1, 0, 0, 0)):
@@ -62,6 +63,27 @@ class ReleaseTests(unittest.TestCase):
             self.assertNotEqual(verify(version="0.1.2"), 0)
             (bundle / name).write_bytes(b"modified")
             self.assertNotEqual(verify(), 0)
+
+    @patch("prepare_release.tag_exists", return_value=False)
+    @patch("prepare_release.git", return_value="0.1.0")
+    @patch("prepare_release.subprocess.run")
+    def test_legacy_reference(self, run, git, tag_exists):
+        self.assertEqual(published_ref("0.1.0"), LEGACY_CUTOFF)
+        run.assert_called_once_with(
+            ["git", "merge-base", "--is-ancestor", LEGACY_CUTOFF, "HEAD"], check=True)
+        with self.assertRaises(ValueError):
+            published_ref("0.1.1")
+
+    @patch("prepare_release.Path")
+    @patch("prepare_release.published", return_value="0.1.0")
+    @patch("prepare_release.published_ref", return_value=LEGACY_CUTOFF)
+    @patch("prepare_release.output")
+    @patch("prepare_release.api")
+    def test_legacy_baseline_does_not_retry(self, api, output, ref, published, path):
+        path.return_value.read_text.return_value = "0.1.0\n"
+        baseline()
+        output.assert_called_once_with(action="compare", version="0.1.0", tag=LEGACY_CUTOFF)
+        api.assert_not_called()
 
     def test_block_ambiguous(self):
         for commits in (["docs: update"], ["fix: repair", "unclassified"]):
