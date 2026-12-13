@@ -24,7 +24,13 @@ jobs:
             echo "::notice::No published gem to audit."
             exit 0
           fi
-          git checkout --detach "v$version"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            git checkout --detach "v$version"
+          else
+            # 0.1.0 predates release-please and has no tag; its source is the
+            # bootstrap commit (rebuilt and verified against the published gem).
+            git checkout --detach "$(jq -r '."bootstrap-sha"' release-please-config.json)"
+          fi
           test "$(cat VERSION)" = "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v6

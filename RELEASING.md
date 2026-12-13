@@ -25,6 +25,11 @@ The release PR is created with `GITHUB_TOKEN`, which does not trigger `pull_requ
 so release.yml dispatches CI on the release PR branch. That run reports the required
 "Unit, Ruby and integration tests" check on the PR's commit.
 
+0.1.0 was published before release-please and has no tag. `bootstrap-sha` in
+[release-please-config.json](release-please-config.json) names its source commit (rebuilt and
+verified runtime-equivalent to the RubyGems gem), and the manifest records 0.1.0 as the
+previous version. Later releases are tagged by release-please.
+
 ## Dependency updates
 
 Renovate labels each update with its commit type, using its default rule:

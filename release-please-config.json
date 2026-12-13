@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "daa13f3f37005c2cb594801b8b9ab9442b6dc70c",
   "include-component-in-tag": false,
   "packages": {
     ".": {
@@ -7,7 +8,9 @@
       "package-name": "logstash-input-elasticsearch_compat",
       "version-file": "VERSION",
       "changelog-path": "CHANGELOG.md",
-      "extra-files": ["pom.xml"]
+      "extra-files": [
+        "pom.xml"
+      ]
     }
   }
 }
