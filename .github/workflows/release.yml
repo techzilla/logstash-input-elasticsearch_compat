@@ -1,146 +1,118 @@
 name: Release
 
-# Publish an already validated CI artifact for the exact tagged commit.
+# release-please reads Conventional Commits on main and maintains a release PR.
+# Merging that PR creates the vX.Y.Z tag and GitHub release; this workflow then
+# builds and tests the tagged commit and publishes that exact gem.
+# The file name is registered as the RubyGems trusted publisher; keep it.
 on:
   push:
-    tags: ["v*"]
-  workflow_dispatch:
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
 jobs:
+  release-please:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write       # tags, releases, release PR branch
+      pull-requests: write  # release PR
+      issues: write         # release PR labels
+      actions: write        # dispatch CI on the release PR
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v5
+
+      # The release PR is pushed with GITHUB_TOKEN, which does not trigger
+      # pull_request workflows. A dispatched run reports the required check
+      # on the same commit.
+      - name: Run CI on the release PR
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.release.outputs.pr }}
+        run: |
+          branch="$(jq -r .headBranchName <<< "$PR")"
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+          echo "Dispatched CI on $branch" >> "$GITHUB_STEP_SUMMARY"
+
+  validate:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.release-please.outputs.sha }}
+      bundle: true
+
   publish:
     name: Publish gem
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release-please, validate]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
       name: rubygems
       url: https://rubygems.org/gems/logstash-input-elasticsearch_compat
     permissions:
-      contents: write   # create the GitHub release
-      actions: read     # retrieve validated CI artifact
+      contents: write   # upload GitHub release assets
       id-token: write   # RubyGems trusted publishing (no stored API key)
+    env:
+      VERSION: ${{ needs.release-please.outputs.version }}
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      SHA: ${{ needs.release-please.outputs.sha }}
+      GEM: logstash-input-elasticsearch_compat-${{ needs.release-please.outputs.version }}-java.gem
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          fetch-depth: 0
-          persist-credentials: false
+          name: release-bundle
 
-      - name: Check version consistency
-        run: |
-          test "$GITHUB_REF_TYPE" = tag
-          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          v="${GITHUB_REF_NAME#v}"
-          file="$(tr -d '[:space:]' < VERSION)"
-          pom="$(sed -n 's:^  <version>\(.*\)</version>:\1:p' pom.xml | head -1)"
-          echo "tag=$v VERSION=$file pom=$pom"
-          [ "$v" = "$file" ] || { echo "::error::tag $v does not match VERSION $file"; exit 1; }
-          [ "$v" = "$pom" ]  || { echo "::error::tag $v does not match pom.xml $pom"; exit 1; }
-          grep -q "^## $v\$" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $v' section"; exit 1; }
-          echo "VERSION=$v" >> "$GITHUB_ENV"
-
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21.0.13"
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: jruby-10.0.7.0
-
-      - name: Retrieve validated CI bundle
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify bundle
         run: |
           set -euo pipefail
-          sha="$(git rev-parse HEAD)"
-          workflow_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml" --jq .id)"
-          # Autonomous tags pin the exact CI run AND attempt in the tag annotation.
-          pin="$(git for-each-ref --format='%(contents)' "refs/tags/$GITHUB_REF_NAME" | sed -n 's/^CI run: //p')"
-          if [ -n "$pin" ]; then
-            [[ "$pin" =~ ^[0-9]+/[0-9]+$ ]]
-            run_id="${pin%/*}"
-            attempt="${pin#*/}"
-          else
-            # Manual tags must point to a commit that already passed standalone CI.
-            run="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-              -f head_sha="$sha" -f status=success -f per_page=100 | \
-              jq -c --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --arg tag "$GITHUB_REF_NAME" \
-              '[.workflow_runs[] | select(.head_sha == $sha and .head_repository.full_name == $repo and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch") and (.head_branch == "main" or .head_branch == $tag))] | first // empty')"
-            test -n "$run" || { echo "::error::No successful CI bundle for tagged commit; dispatch CI on the tag, then retry."; exit 1; }
-            run_id="$(jq -r .id <<< "$run")"
-            attempt="$(jq -r .run_attempt <<< "$run")"
-          fi
-          [[ "$run_id" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt" | \
-            jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --argjson workflow "$workflow_id" \
-            '.head_sha == $sha and .head_repository.full_name == $repo and .workflow_id == $workflow and .conclusion == "success" and (.event == "push" or .event == "schedule" or .event == "workflow_dispatch")' >/dev/null
-          gh run download "$run_id" --name "release-$sha-$attempt" --dir "$RUNNER_TEMP/validated"
-          bash scripts/verify_release_bundle.sh "$RUNNER_TEMP/validated" "$sha" "$VERSION"
-          cp "$RUNNER_TEMP/validated/"{logstash-input-elasticsearch_compat-$VERSION-java.gem,bom.json,SHA256SUMS} .
-          echo "Publishing CI run $run_id attempt $attempt, commit $sha" >> "$GITHUB_STEP_SUMMARY"
+          test "$(cat source.sha)" = "$SHA"
+          test -s "$GEM"
+          sha256sum -c SHA256SUMS
+          echo "Publishing $GEM built and tested from $SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
 
       - name: Check whether this version is already on RubyGems
         id: published
         run: |
           code="$(curl --retry 3 -sS -o /dev/null -w '%{http_code}' \
             "https://rubygems.org/api/v2/rubygems/logstash-input-elasticsearch_compat/versions/${VERSION}.json?platform=java")"
-          if [ "$code" = 200 ]; then
-            echo "::notice::${VERSION} already published (e.g. by hand); skipping gem push"
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          elif [ "$code" != 404 ]; then
-            echo "::error::Unexpected RubyGems response $code"; exit 1
-          fi
-
-      - name: Determine trusted publishing mode
-        if: steps.published.outputs.exists != 'true'
-        id: publisher
-        env:
-          OWNER_ID: ${{ vars.RUBYGEMS_OWNER_ID }}
-        run: |
-          set -euo pipefail
-          code="$(curl --retry 3 -sS -o /dev/null -w '%{http_code}' \
-            'https://rubygems.org/api/v1/gems/logstash-input-elasticsearch_compat.json')"
           case "$code" in
-            200) echo pending=false >> "$GITHUB_OUTPUT" ;;
-            404)
-              [[ "$OWNER_ID" =~ ^[0-9]+$ ]] || { echo "::error::First gem publication requires a pending trusted publisher and RUBYGEMS_OWNER_ID"; exit 1; }
-              echo pending=true >> "$GITHUB_OUTPUT" ;;
+            200) echo "::notice::$VERSION already on RubyGems; skipping gem push"
+                 echo exists=true >> "$GITHUB_OUTPUT" ;;
+            404) ;;
             *) echo "::error::Unexpected RubyGems response $code"; exit 1 ;;
           esac
 
       - uses: rubygems/configure-rubygems-credentials@v2.2.0
-        if: steps.publisher.outputs.pending == 'false'
-
-      - uses: rubygems/configure-rubygems-credentials@v2.2.0
-        if: steps.publisher.outputs.pending == 'true'
-        with:
-          owner: ${{ vars.RUBYGEMS_OWNER_ID }}
+        if: steps.published.outputs.exists != 'true'
 
       - name: Publish to RubyGems
         if: steps.published.outputs.exists != 'true'
-        run: gem push logstash-input-elasticsearch_compat-${VERSION}-java.gem
+        run: gem push "$GEM"
 
-      - name: Retrieve and verify published gem
+      - name: Verify published gem
         run: |
-          gem="logstash-input-elasticsearch_compat-${VERSION}-java.gem"
           curl --fail --retry 5 --retry-all-errors --silent --show-error \
-            "https://rubygems.org/downloads/$gem" -o "$RUNNER_TEMP/published.gem"
-          cmp "$RUNNER_TEMP/published.gem" "$gem" || { echo "::error::Published gem differs byte-for-byte from validated CI artifact"; exit 1; }
+            "https://rubygems.org/downloads/$GEM" -o "$RUNNER_TEMP/published.gem"
+          cmp "$RUNNER_TEMP/published.gem" "$GEM" || { echo "::error::Published gem differs from the tested artifact"; exit 1; }
 
-      - name: Create GitHub release
+      - name: Attach artifacts to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          awk -v h="## ${VERSION}" '$0==h{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "logstash-input-elasticsearch_compat-${VERSION}-java.gem" bom.json SHA256SUMS --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "logstash-input-elasticsearch_compat-${VERSION}-java.gem" bom.json SHA256SUMS \
-              --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
-          fi
+        run: gh release upload "$TAG" "$GEM" bom.json SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"

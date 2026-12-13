@@ -7,8 +7,6 @@
     "main"
   ],
   "semanticCommits": "enabled",
-  "semanticCommitType": "deps",
-  "semanticCommitScope": "deps",
   "automerge": false,
   "platformAutomerge": true,
   "minimumReleaseAge": "3 days",
@@ -37,6 +35,16 @@
         "io.netty:*"
       ],
       "groupName": "Netty"
+    },
+    {
+      "description": "log4j-api is provided by Logstash and log4j-core is test-only; neither ships in the gem, so updates are not releasable",
+      "matchManagers": [
+        "maven"
+      ],
+      "matchPackageNames": [
+        "org.apache.logging.log4j:*"
+      ],
+      "semanticCommitType": "chore"
     }
   ],
   "vulnerabilityAlerts": {
