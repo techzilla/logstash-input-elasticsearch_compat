@@ -16,6 +16,10 @@ Releases are published by GitHub Actions ([release.yml](.github/workflows/releas
 3. In the GitHub repository settings, create the `rubygems` environment. Optionally require a
    reviewer so each publish waits for approval.
 
+For the first publication using a pending trusted publisher, set the repository Actions
+variable `RUBYGEMS_OWNER_ID` to the numeric account ID shown on the RubyGems
+Pending Trusted Publishers page. Existing gems do not require this variable.
+
 No API key is stored anywhere: the workflow exchanges a short-lived GitHub OIDC token for a
 RubyGems credential.
 
