@@ -6,13 +6,17 @@ Releases are published by GitHub Actions ([release.yml](.github/workflows/releas
 ## One-time setup
 
 1. Create a [RubyGems](https://rubygems.org) account with MFA enabled.
-2. On rubygems.org, verify the **trusted publisher** for the existing published gem:
+2. On rubygems.org, verify the **trusted publisher** for the gem:
    - Gem name: `logstash-input-elasticsearch_compat`
    - Repository owner / name: `techzilla` / `logstash-input-elasticsearch_compat`
    - Workflow filename: `release.yml`
    - Environment: `rubygems`
 3. In the GitHub repository settings, create the `rubygems` environment. Optionally require a
    reviewer so each publish waits for approval.
+
+For a genuinely new gem name, configure a pending trusted publisher with the same
+settings and set the repository Actions variable RUBYGEMS_OWNER_ID to your numeric
+RubyGems account ID. Existing gems do not require this variable.
 
 No API key is stored anywhere: the workflow exchanges a short-lived GitHub OIDC token for a
 RubyGems credential.
@@ -69,9 +73,16 @@ block CI; no NVD API key is required. The original OWASP audit profile remains
 available for optional local use (configure an NVD API key separately).
 
 CI runs on pull requests, main pushes, and daily. Successful main CI triggers
-prepare-release.yml. It verifies the tested commit is still main, compares
-the exact gem built by main CI at the published version with the published Java gem,
-and classifies first-parent commits since the published tag:
+prepare-release.yml. Release necessity is determined by comparing the validated
+main artifact to the latest stable published Java gem, without consulting Git
+tags or GitHub Release assets. If no artifact has been published, publication is
+needed. If the artifacts are equivalent, stop; if different, determine the version.
+
+Version determination uses the declared VERSION for an unpublished gem. For an
+existing publication with a matching tag, classify first-parent commits since
+that tag. If the published version has no matching tag, increment the major
+version and record the missing-tag policy in the changelog. No historical
+reference is invented. Conventional classifications:
 
 - fix, security, deps, perf, revert, refactor: patch
 - feat: minor
@@ -79,7 +90,7 @@ and classifies first-parent commits since the published tag:
 - ci, test, docs, chore, style, build: no release intent
 
 An identical runtime artifact always vetoes a release. A changed artifact
-with missing classification blocks release. The comparison ignores archive
+with an available tag but missing classification blocks release. The comparison ignores archive
 timestamps/order, the project's embedded build POM, top-level Markdown,
 standalone docs and the raw gemspec (runtime gem metadata is compared).
 Bytecode changes including debug information can still cause differences.
@@ -89,15 +100,16 @@ Any comparison error blocks publication.
 By default prepare-release runs in dry-run mode. Set the repository Actions
 variable AUTO_RELEASE=true only after reviewing dry-run results, verifying
 required checks, confirming trusted publishing, and exercising the tests.
-Version 0.1.0 was published from a desktop before CI automation and has no
-Git tag or retained CI artifact. For that untagged version only, the historical
-commit 8930f20a8679b148b7aa6f325c4f2e65dd3b3908 is the commit-classification
-cutoff. Its runtime source matches the preceding release-readiness commit;
-it is not asserted to be verified build provenance. The actual RubyGems
-artifact remains the comparison baseline. The daily published-dependency
-audit uses the historical source graph for this version. All later versions
-require matching tags and GitHub release assets. Review the dry-run decision
-before enabling AUTO_RELEASE. Automated releases update VERSION, pom.xml and CHANGELOG.md
+No special-case versions or historical source commits are required.
+Publication reconciliation independently retries pending tagged versions and
+incomplete pipeline-managed releases. Untagged historical releases and manual
+publications do not need GitHub Release assets. An in-flight version mismatch is
+handled by reconciliation; unexplained mismatches block promotion.
+
+For an initial publication, the existing main CI artifact and declared version
+are used directly: no version bump, candidate commit or rebuild is needed.
+VERSION, pom.xml and the initial changelog section must agree.
+Automated releases update VERSION, pom.xml and CHANGELOG.md
 on a temporary release-candidate branch, explicitly dispatch standalone CI,
 and wait for success on that exact commit. CI retains the integration-tested
 gem, resolved runtime Maven SBOM, checksums and source SHA for 90 days.
@@ -111,8 +123,9 @@ same tag and original artifact on subsequent successful main CI; no new
 version is allocated. If the artifact expires, publication fails closed and
 requires manual recovery. If the gem already exists on RubyGems, its bytes
 must match the validated gem before creating or updating GitHub Release
-assets. The untagged historical 0.1.0 release is exempt from GitHub release asset reconciliation; do not republish it. The published-dependency audit resolves the graph at the
-published tag; it is not a scan of the downloaded shaded binary.
+assets. The published-dependency audit resolves the graph at the published tag.
+If the tag is absent, it scans JARs extracted from the actual published gem;
+shading may limit binary dependency detection.
 
 Manual dispatch of Release must select a stable vX.Y.Z tag. Manual release
 tags are an explicit override of the autonomous release gate; do not use

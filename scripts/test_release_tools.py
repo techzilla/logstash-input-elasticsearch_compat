@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 from compare_artifacts import jar_entries, OWN_POM
-from prepare_release import classify, bump, baseline, published_ref, LEGACY_CUTOFF
+from prepare_release import classify, bump, discover, determine_version, reconcile, plan
 
 
 def jar(entries, reverse=False, date=(2020, 1, 1, 0, 0, 0)):
@@ -64,26 +64,52 @@ class ReleaseTests(unittest.TestCase):
             (bundle / name).write_bytes(b"modified")
             self.assertNotEqual(verify(), 0)
 
+    @patch("prepare_release.Path")
     @patch("prepare_release.tag_exists", return_value=False)
-    @patch("prepare_release.git", return_value="0.1.0")
-    @patch("prepare_release.subprocess.run")
-    def test_legacy_reference(self, run, git, tag_exists):
-        self.assertEqual(published_ref("0.1.0"), LEGACY_CUTOFF)
-        run.assert_called_once_with(
-            ["git", "merge-base", "--is-ancestor", LEGACY_CUTOFF, "HEAD"], check=True)
-        with self.assertRaises(ValueError):
-            published_ref("0.1.1")
+    def test_version_policy_without_tag(self, tag_exists, path):
+        path.return_value.read_text.return_value = "0.1.0\\n"
+        self.assertEqual(determine_version("")[::2], ("0.1.0", "initial"))
+        self.assertEqual(determine_version("0.1.0")[::2], ("1.0.0", "missing-tag"))
+        path.return_value.read_text.return_value = "2.4.7\\n"
+        self.assertEqual(determine_version("2.4.7")[::2], ("3.0.0", "missing-tag"))
+
+    @patch("prepare_release.Path")
+    @patch("prepare_release.tag_exists", return_value=True)
+    @patch("prepare_release.validate_tag", return_value="v0.1.0")
+    @patch("prepare_release.subprocess.check_output", return_value="fix: repair\\0")
+    def test_tagged_version_policy(self, log, validate, tag_exists, path):
+        path.return_value.read_text.return_value = "0.1.0\\n"
+        self.assertEqual(determine_version("0.1.0")[::2], ("0.1.1", "conventional"))
+        validate.assert_called_once_with("0.1.0")
 
     @patch("prepare_release.Path")
     @patch("prepare_release.published", return_value="0.1.0")
-    @patch("prepare_release.published_ref", return_value=LEGACY_CUTOFF)
     @patch("prepare_release.output")
-    @patch("prepare_release.api")
-    def test_legacy_baseline_does_not_retry(self, api, output, ref, published, path):
-        path.return_value.read_text.return_value = "0.1.0\n"
-        baseline()
-        output.assert_called_once_with(action="compare", version="0.1.0", tag=LEGACY_CUTOFF)
-        api.assert_not_called()
+    @patch("prepare_release.tag_exists")
+    def test_discovery_does_not_read_tags(self, tag_exists, output, published, path):
+        path.return_value.read_text.return_value = "0.1.0\\n"
+        discover()
+        output.assert_called_once_with(current="0.1.0", published="0.1.0")
+        tag_exists.assert_not_called()
+
+    @patch("prepare_release.Path")
+    @patch("prepare_release.published", return_value="0.1.0")
+    @patch("prepare_release.output")
+    @patch("prepare_release.tag_exists", return_value=False)
+    def test_untagged_publication_needs_no_recovery(self, tag_exists, output, published, path):
+        path.return_value.read_text.return_value = "0.1.0\\n"
+        reconcile()
+        output.assert_called_once_with(action="none")
+
+    @patch("prepare_release.Path")
+    @patch("prepare_release.published", return_value="0.1.0")
+    @patch("prepare_release.output")
+    @patch("prepare_release.tag_exists", return_value=True)
+    @patch("prepare_release.validate_tag", return_value="v0.1.1")
+    def test_retry_pending_release(self, validate, tag_exists, output, published, path):
+        path.return_value.read_text.return_value = "0.1.1\\n"
+        reconcile()
+        output.assert_called_once_with(action="retry", version="0.1.1", tag="v0.1.1")
 
     def test_block_ambiguous(self):
         for commits in (["docs: update"], ["fix: repair", "unclassified"]):

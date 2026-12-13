@@ -93,8 +93,30 @@ jobs:
             echo "::error::Unexpected RubyGems response $code"; exit 1
           fi
 
-      - uses: rubygems/configure-rubygems-credentials@v2.2.0
+      - name: Determine trusted publishing mode
         if: steps.published.outputs.exists != 'true'
+        id: publisher
+        env:
+          OWNER_ID: ${{ vars.RUBYGEMS_OWNER_ID }}
+        run: |
+          set -euo pipefail
+          code="$(curl --retry 3 -sS -o /dev/null -w '%{http_code}' \
+            'https://rubygems.org/api/v1/gems/logstash-input-elasticsearch_compat.json')"
+          case "$code" in
+            200) echo pending=false >> "$GITHUB_OUTPUT" ;;
+            404)
+              [[ "$OWNER_ID" =~ ^[0-9]+$ ]] || { echo "::error::First gem publication requires a pending trusted publisher and RUBYGEMS_OWNER_ID"; exit 1; }
+              echo pending=true >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Unexpected RubyGems response $code"; exit 1 ;;
+          esac
+
+      - uses: rubygems/configure-rubygems-credentials@v2.2.0
+        if: steps.publisher.outputs.pending == 'false'
+
+      - uses: rubygems/configure-rubygems-credentials@v2.2.0
+        if: steps.publisher.outputs.pending == 'true'
+        with:
+          owner: ${{ vars.RUBYGEMS_OWNER_ID }}
 
       - name: Publish to RubyGems
         if: steps.published.outputs.exists != 'true'

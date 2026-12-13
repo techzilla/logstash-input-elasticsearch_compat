@@ -23,9 +23,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
-      action: ${{ steps.decision.outputs.action || steps.baseline.outputs.action }}
-      version: ${{ steps.decision.outputs.version || steps.baseline.outputs.version }}
-      tag: ${{ steps.baseline.outputs.tag }}
+      action: ${{ steps.plan.outputs.action || steps.necessity.outputs.action }}
+      version: ${{ steps.plan.outputs.version }}
       current: ${{ steps.current.outputs.current }}
     steps:
       - uses: actions/checkout@v7
@@ -41,54 +40,122 @@ jobs:
           else
             echo "::notice::Stale CI run; a newer main commit will be evaluated."
           fi
-      - name: Resolve published baseline
+      - name: Discover registry publication
         if: steps.current.outputs.current == 'true'
-        id: baseline
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/prepare_release.py baseline
+        id: registry
+        run: python3 scripts/prepare_release.py discover
       - uses: ruby/setup-ruby@v1
-        if: steps.baseline.outputs.action == 'compare'
+        if: steps.registry.outputs.published != '' && steps.registry.outputs.current == steps.registry.outputs.published
         with:
           ruby-version: jruby-10.0.7.0
-      - name: Compare candidate with published gem
-        if: steps.baseline.outputs.action == 'compare'
-        id: decision
+      - name: Determine release necessity
+        if: steps.current.outputs.current == 'true'
+        id: necessity
         env:
-          PREVIOUS: ${{ steps.baseline.outputs.version }}
+          PREVIOUS: ${{ steps.registry.outputs.published }}
+          CURRENT: ${{ steps.registry.outputs.current }}
           GH_TOKEN: ${{ github.token }}
           CI_RUN: ${{ github.event.workflow_run.id }}
           CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           set -euo pipefail
-          curl --fail --retry 3 --silent --show-error \
-            "https://rubygems.org/downloads/logstash-input-elasticsearch_compat-${PREVIOUS}-java.gem" \
-            -o "$RUNNER_TEMP/published.gem"
           sha="$(git rev-parse HEAD)"
           gh run download "$CI_RUN" --name "release-$sha-$CI_ATTEMPT" --dir "$RUNNER_TEMP/validated"
-          bash scripts/verify_release_bundle.sh "$RUNNER_TEMP/validated" "$sha" "$PREVIOUS"
-          result=0
-          python3 scripts/compare_artifacts.py "$RUNNER_TEMP/published.gem" "$RUNNER_TEMP/validated/logstash-input-elasticsearch_compat-$PREVIOUS-java.gem" || result=$?
-          case "$result" in
-            0) echo action=skip >> "$GITHUB_OUTPUT" ;;
-            1) python3 scripts/prepare_release.py plan "$PREVIOUS" ;;
-            *) exit "$result" ;;
-          esac
+          bash scripts/verify_release_bundle.sh "$RUNNER_TEMP/validated" "$sha" "$CURRENT"
+          if [ -z "$PREVIOUS" ]; then
+            echo action=needed >> "$GITHUB_OUTPUT"
+          elif [ "$CURRENT" != "$PREVIOUS" ]; then
+            # The comparator intentionally accepts only equal package versions.
+            # Reconciliation handles an in-flight publication independently.
+            echo action=version-mismatch >> "$GITHUB_OUTPUT"
+          else
+            curl --fail --retry 3 --silent --show-error \
+              "https://rubygems.org/downloads/logstash-input-elasticsearch_compat-$PREVIOUS-java.gem" \
+              -o "$RUNNER_TEMP/published.gem"
+            result=0
+            python3 scripts/compare_artifacts.py "$RUNNER_TEMP/published.gem" "$RUNNER_TEMP/validated/logstash-input-elasticsearch_compat-$CURRENT-java.gem" || result=$?
+            case "$result" in
+              0) echo action=skip >> "$GITHUB_OUTPUT" ;;
+              1) echo action=needed >> "$GITHUB_OUTPUT" ;;
+              *) exit "$result" ;;
+            esac
+          fi
+      - name: Determine release version
+        if: steps.necessity.outputs.action == 'needed'
+        id: plan
+        env:
+          PREVIOUS: ${{ steps.registry.outputs.published }}
+        run: python3 scripts/prepare_release.py plan "$PREVIOUS"
       - name: Report decision
         if: steps.current.outputs.current == 'true'
         env:
-          ACTION: ${{ steps.decision.outputs.action || steps.baseline.outputs.action }}
-          VERSION: ${{ steps.decision.outputs.version || steps.baseline.outputs.version }}
+          ACTION: ${{ steps.plan.outputs.action || steps.necessity.outputs.action }}
+          VERSION: ${{ steps.plan.outputs.version }}
           ENABLED: ${{ vars.AUTO_RELEASE }}
         run: |
           printf '### Release decision\n\nAction: %s\n\nVersion: %s\n\nAUTO_RELEASE: %s\n' "$ACTION" "$VERSION" "$ENABLED" >> "$GITHUB_STEP_SUMMARY"
 
+  reconcile:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event.workflow_run.event) &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      action: ${{ steps.recovery.outputs.action }}
+      version: ${{ steps.recovery.outputs.version }}
+      tag: ${{ steps.recovery.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for incomplete publication
+        id: recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" != "$(git ls-remote origin refs/heads/main | cut -f1)" ]; then
+            echo action=stale >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 scripts/prepare_release.py reconcile
+
+  retry:
+    needs: reconcile
+    if: vars.AUTO_RELEASE == 'true' && needs.reconcile.outputs.action == 'retry'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Retry publication of existing tag
+        env:
+          TAG: ${{ needs.reconcile.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)"
+          git merge-base --is-ancestor "$TAG" HEAD
+          gh workflow run release.yml --ref "$TAG"
+
   prepare:
-    needs: evaluate
+    needs: [evaluate, reconcile]
     if: >-
       vars.AUTO_RELEASE == 'true' &&
       needs.evaluate.outputs.current == 'true' &&
-      contains(fromJSON('["release","retry"]'), needs.evaluate.outputs.action)
+      needs.reconcile.outputs.action == 'none' &&
+      contains(fromJSON('["release","initial"]'), needs.evaluate.outputs.action)
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     permissions:
@@ -99,19 +166,20 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-      - name: Validate and promote candidate, or retry existing tag
+      - name: Validate and promote candidate, or tag initial validated commit
         env:
           ACTION: ${{ needs.evaluate.outputs.action }}
           VERSION: ${{ needs.evaluate.outputs.version }}
-          EXISTING_TAG: ${{ needs.evaluate.outputs.tag }}
+          MAIN_CI_RUN: ${{ github.event.workflow_run.id }}
+          MAIN_CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           if [ "$ACTION" = release ]; then
             python3 scripts/prepare_release.py prepare "$VERSION"
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add VERSION pom.xml CHANGELOG.md
             git commit -m "chore(release): v$VERSION"
             base="$(git rev-parse HEAD^)"
@@ -147,9 +215,16 @@ jobs:
             test "$base" = "$(git ls-remote origin refs/heads/main | cut -f1)"
             git tag -a "v$VERSION" -m "v$VERSION" -m "CI run: $run_id/$attempt"
             git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+          elif [ "$ACTION" = initial ]; then
+            python3 scripts/prepare_release.py check-initial "$VERSION"
+            sha="$(git rev-parse HEAD)"
+            gh run download "$MAIN_CI_RUN" --name "release-$sha-$MAIN_CI_ATTEMPT" --dir "$RUNNER_TEMP/validated"
+            bash scripts/verify_release_bundle.sh "$RUNNER_TEMP/validated" "$sha" "$VERSION"
+            test "$sha" = "$(git ls-remote origin refs/heads/main | cut -f1)"
+            git tag -a "v$VERSION" -m "v$VERSION" -m "CI run: $MAIN_CI_RUN/$MAIN_CI_ATTEMPT"
+            git push origin "refs/tags/v$VERSION"
           else
-            test "$EXISTING_TAG" = "v$VERSION"
-            git merge-base --is-ancestor "$EXISTING_TAG" HEAD
+            exit 1
           fi
           # GITHUB_TOKEN pushes do not emit a new workflow run; dispatch explicitly.
           gh workflow run release.yml --ref "v$VERSION"
