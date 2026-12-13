@@ -1,4 +1,4 @@
-name: Release
+name: Release (sandbox, no publish)
 
 # release-please reads Conventional Commits on main and maintains a release PR.
 # Merging that PR creates the vX.Y.Z tag and GitHub release; this workflow then
@@ -6,13 +6,13 @@ name: Release
 # The file name is registered as the RubyGems trusted publisher; keep it.
 on:
   push:
-    branches: [main]
+    branches: [rp-sandbox]
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-please
+  group: release-please-sandbox
   cancel-in-progress: false
 
 jobs:
@@ -32,6 +32,8 @@ jobs:
     steps:
       - id: release
         uses: googleapis/release-please-action@v5
+        with:
+          target-branch: rp-sandbox
 
       # The release PR is pushed with GITHUB_TOKEN, which does not trigger
       # pull_request workflows. A dispatched run reports the required check
@@ -46,73 +48,3 @@ jobs:
           gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
           echo "Dispatched CI on $branch" >> "$GITHUB_STEP_SUMMARY"
 
-  validate:
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
-    uses: ./.github/workflows/ci.yml
-    with:
-      ref: ${{ needs.release-please.outputs.sha }}
-      bundle: true
-
-  publish:
-    name: Publish gem
-    needs: [release-please, validate]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment:
-      name: rubygems
-      url: https://rubygems.org/gems/logstash-input-elasticsearch_compat
-    permissions:
-      contents: write   # upload GitHub release assets
-      id-token: write   # RubyGems trusted publishing (no stored API key)
-    env:
-      VERSION: ${{ needs.release-please.outputs.version }}
-      TAG: ${{ needs.release-please.outputs.tag_name }}
-      SHA: ${{ needs.release-please.outputs.sha }}
-      GEM: logstash-input-elasticsearch_compat-${{ needs.release-please.outputs.version }}-java.gem
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-bundle
-
-      - name: Verify bundle
-        run: |
-          set -euo pipefail
-          test "$(cat source.sha)" = "$SHA"
-          test -s "$GEM"
-          sha256sum -c SHA256SUMS
-          echo "Publishing $GEM built and tested from $SHA" >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
-
-      - name: Check whether this version is already on RubyGems
-        id: published
-        run: |
-          code="$(curl --retry 3 -sS -o /dev/null -w '%{http_code}' \
-            "https://rubygems.org/api/v2/rubygems/logstash-input-elasticsearch_compat/versions/${VERSION}.json?platform=java")"
-          case "$code" in
-            200) echo "::notice::$VERSION already on RubyGems; skipping gem push"
-                 echo exists=true >> "$GITHUB_OUTPUT" ;;
-            404) ;;
-            *) echo "::error::Unexpected RubyGems response $code"; exit 1 ;;
-          esac
-
-      - uses: rubygems/configure-rubygems-credentials@v2.2.0
-        if: steps.published.outputs.exists != 'true'
-
-      - name: Publish to RubyGems
-        if: steps.published.outputs.exists != 'true'
-        run: gem push "$GEM"
-
-      - name: Verify published gem
-        run: |
-          curl --fail --retry 5 --retry-all-errors --silent --show-error \
-            "https://rubygems.org/downloads/$GEM" -o "$RUNNER_TEMP/published.gem"
-          cmp "$RUNNER_TEMP/published.gem" "$GEM" || { echo "::error::Published gem differs from the tested artifact"; exit 1; }
-
-      - name: Attach artifacts to the GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "$GEM" bom.json SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
