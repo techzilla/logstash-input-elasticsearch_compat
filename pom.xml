@@ -15,7 +15,7 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- Fixed ZIP timestamps for reproducible packaging. -->
     <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
-    <netty.version>4.1.140.Final</netty.version>
+    <netty.version>4.2.22.Final</netty.version>
     <jackson.version>2.23.0</jackson.version>
     <log4j.version>2.26.1</log4j.version>
     <junit.version>6.1.3</junit.version>
