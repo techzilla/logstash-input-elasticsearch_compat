@@ -47,7 +47,8 @@ Releases happen for security fixes, not for routine dependency updates.
 
 Grype is a gate, not a trigger: CI fails any build with a high or critical vulnerability in its
 runtime dependencies, and the daily published-release audit alerts when the released gem is
-affected.
+affected. Both count only vulnerabilities with a fixed version available (`only-fixed`), so they
+fail when there is something to act on; unfixed ones show only in Dependabot alerts.
 
 **Advisory after a routine update.** If Renovate already moved `main` to a fixed version as a
 routine update before the advisory appeared, Renovate has nothing left to open, so nothing

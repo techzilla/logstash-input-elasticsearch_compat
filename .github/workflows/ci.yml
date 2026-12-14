@@ -49,7 +49,15 @@ jobs:
         with:
           distribution: temurin
           java-version: "21.0.13"
-          cache: maven
+
+      # Maven dependencies, keyed by pom.xml. On a pom.xml change (a dependency
+      # update, or the version bump of a release) restore the most recent cache
+      # and download only what changed, instead of all of it from Maven Central.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-maven-
 
       - uses: ruby/setup-ruby@v1
         with:
@@ -71,11 +79,14 @@ jobs:
             -DincludeProvidedScope=false -DincludeTestScope=false -DincludeSystemScope=false -DoutputFormat=json
           test -s target/bom.json
 
+      # Blocks only on vulnerabilities with a fixed version available; unfixed
+      # ones would fail every PR with nothing to act on (see Dependabot alerts).
       - name: Runtime dependency audit
         uses: anchore/scan-action@v7
         with:
           sbom: target/bom.json
           severity-cutoff: high
+          only-fixed: true
           fail-build: true
           output-format: table
           cache-db: true
