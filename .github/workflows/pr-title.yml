@@ -2,8 +2,10 @@ name: PR title
 
 # Squash merges use the PR title as the commit subject, which release-please
 # reads to decide whether and how to release. Keep it a Conventional Commit.
+# pull_request, not pull_request_target: reading the title needs no elevated
+# token, and GitHub blocks pull_request_target on public repositories by default.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
