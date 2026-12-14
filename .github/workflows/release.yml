@@ -20,6 +20,10 @@ jobs:
   release-please:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # The App's private key is an environment secret that only main can read.
+    environment:
+      name: release
+      deployment: false
     permissions:
       contents: write       # fallback token only: tags, releases, release PR branch
       pull-requests: write  # fallback token only: release PR
