@@ -36,6 +36,31 @@
         "io.netty:*"
       ],
       "groupName": "Netty"
+    },
+    {
+      "description": "Look up Maven artifacts on Google's Maven Central mirror: repo.maven.apache.org rate-limits the hosted Renovate runners (HTTP 429).",
+      "matchDatasources": [
+        "maven"
+      ],
+      "registryUrls": [
+        "https://maven-central.storage-download.googleapis.com/maven2/"
+      ]
+    },
+    {
+      "description": "Java and JRuby match the versions bundled with the targeted Logstash release; bump them by hand with Logstash.",
+      "matchDepNames": [
+        "java",
+        "java-jdk"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Java and JRuby match the versions bundled with the targeted Logstash release; bump them by hand with Logstash.",
+      "matchDepNames": [
+        "ruby"
+      ],
+      "matchCurrentValue": "/^jruby-/",
+      "enabled": false
     }
   ],
   "vulnerabilityAlerts": {
