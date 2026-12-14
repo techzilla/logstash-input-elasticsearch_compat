@@ -85,7 +85,9 @@ Commits.
 4. Create the release GitHub App: a private App owned by you, installed only on this repository,
    no webhook, with repository permissions **Contents**, **Pull requests** and **Issues** set to
    read and write. Store its client ID as the Actions variable `RELEASE_APP_CLIENT_ID` and a
-   generated private key as the Actions secret `RELEASE_APP_PRIVATE_KEY`. It needs no bypass in
+   generated private key as the secret `RELEASE_APP_PRIVATE_KEY` of the `release` environment,
+   whose deployment branches are limited to `main`, so no other branch's workflows can read it:
+   `gh secret set RELEASE_APP_PRIVATE_KEY --env release < key.pem`. It needs no bypass in
    the ruleset: its release PR passes the same required check as any other PR.
 
 ## Verifying locally
