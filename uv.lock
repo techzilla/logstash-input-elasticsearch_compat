@@ -296,7 +296,7 @@ dev = [
 [package.metadata]
 
 [package.metadata.requires-dev]
-dev = [{ name = "specify-cli", specifier = "==1.3.1" }]
+dev = [{ name = "specify-cli", specifier = "==1.5.1" }]
 
 [[package]]
 name = "markdown-it-py"
@@ -666,7 +666,7 @@ wheels = [
 
 [[package]]
 name = "specify-cli"
-version = "1.3.1"
+version = "1.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -681,9 +681,9 @@ dependencies = [
     { name = "rich" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/71/43/3958f477caa190a894fa9d8424646698fa0da556c2b7a8f064ef491a0fcd/specify_cli-1.3.1.tar.gz", hash = "sha256:92443d74d76c51455c6ccda86b5adda2c8978a1c32820928f0876a744bedf869", size = 5252943, upload-time = "2026-11-05T16:24:52.116Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/76/f452bdc0aa1415cc7ccad933d685d22ae6f986ba2a3d0f9f339872913318/specify_cli-1.5.1.tar.gz", hash = "sha256:e1c8102e8810257f6a6bd4bf7bc94813bd58e676190606b0fa7b4803ad16e7b3", size = 5655388, upload-time = "2026-12-15T17:22:08.594Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/17/da/dbedb59a24c7c250efdf979b313c8707b77eb029e8e2602f0cf9097ec2fa/specify_cli-1.3.1-py3-none-any.whl", hash = "sha256:17dad19bd450a8212ae134ace4ffe3efd889f8212decc5ac843311102d2f72cd", size = 1205799, upload-time = "2026-11-05T16:24:50.269Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/28/1f1d89112773188153bc68ae82681b9b5ef4c37692d58687d34740592f53/specify_cli-1.5.1-py3-none-any.whl", hash = "sha256:3b4d533ea8c08d8e005fc1cd8d3dcd45c5980ce56f24a480ff27f4b15d3b7f01", size = 1289531, upload-time = "2026-12-15T17:22:07.203Z" },
 ]
 
 [[package]]
