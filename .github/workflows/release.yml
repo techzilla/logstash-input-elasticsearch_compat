@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   release-please:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     # The App's private key is an environment secret that only main can read.
     environment:
@@ -77,7 +77,7 @@ jobs:
   publish:
     name: Publish gem
     needs: [release-please, validate]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     environment:
       name: rubygems
